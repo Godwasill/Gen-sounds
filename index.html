@@ -2020,6 +2020,7 @@ void main(){
 precision highp float;
 in vec3 vW; in vec3 vN; in float vC; in float vFinish; in float vHeight;
 uniform vec3 uCam;
+uniform float uWash; uniform vec2 uSpin;
 uniform vec3 uCp[3]; uniform vec3 uCd[3]; uniform vec3 uCc[3]; uniform float uCf[3];
 out vec4 o;
 float lobe(vec3 r,vec3 axis,float k){return pow(max(0.0,dot(r,normalize(axis))),k);}
@@ -2042,12 +2043,28 @@ vec3 studio(vec3 r){
 }
 void main(){
   vec3 n=normalize(vN), V=normalize(uCam-vW), R=reflect(-V,n);
-  vec3 col=studio(R);
+  vec3 base=studio(R), spots=vec3(0.);
+  // Three broad reflected softboxes move around the head. Fixed spacing keeps
+  // all three hues present even when the instrument lights point the same way.
+  vec2 q=mat2(uSpin.x,uSpin.y,-uSpin.y,uSpin.x)*R.xy;
+  vec3 field=vec3(0.);
+  float total=0.;
   for(int i=0;i<3;i++){
     vec3 L=normalize(uCp[i]-vW);
     float cone=pow(max(dot(-L,uCd[i]),0.),uCf[i]);
-    col+=uCc[i]*cone*(.03+1.3*lobe(R,L,46.));
+    spots+=uCc[i]*cone*(.03+1.3*lobe(R,L,46.));
+    vec2 dir=i==0?vec2(1.,0.):(i==1?vec2(-.5,.8660254):vec2(-.5,-.8660254));
+    float level=max(max(uCc[i].r,uCc[i].g),uCc[i].b);
+    float weight=exp2(5.*dot(q,dir)+1.5*dot(L,R)+.55*R.z*float(i-1))*(.8+.085*level);
+    vec3 hue=uCc[i]/max(.001,level);
+    field+=weight*hue*hue;
+    total+=weight;
   }
+  vec3 tint=field/max(.001,total);
+  // Recolour the studio itself at high density, retaining chrome contrast.
+  vec3 col=base+spots;
+  vec3 flood=(base*1.45+.135)*tint+spots*tint*.72;
+  col=mix(col,flood,uWash);
   vec3 metal=mix(vec3(.79,.83,.89),vec3(.084,.094,.116),smoothstep(.1,.98,vFinish));
   float fresnel=pow(1.-clamp(dot(n,V),0.,1.),5.);
   col*=mix(metal,vec3(1.),fresnel)*vC*vC*clamp(1.+vFinish,.015,1.);
@@ -2098,13 +2115,32 @@ void main(){
     kickE:0,hatE:0,snE:0,bassE:0,leadE:0,chE:0,chK:1,fillE:0,last:0,aspect:1};
   const reduce=typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   // three coloured lights, each with a life of its own: bound to a random instrument, it may hang, go out or move when that instrument stops
-  const LT=[[1,0.42,0.06],[0.5,0.16,1],[0.55,1,0.08]].map((c,i)=>({i,c,az:0,el:0,tx:0,ty:0,azT:0,elT:0,txT:0,tyT:0,lvl:0,lvlT:1,bind:null,env:0,hold:0,moveAt:0}));
+  const LT=[[1,0.42,0.06],[0.5,0.16,1],[0.55,1,0.08]].map((c,i)=>({i,c,az:0,el:0,tx:0,ty:0,azT:0,elT:0,txT:0,tyT:0,lvl:1,lvlT:1,bind:null,env:0,hold:0,moveAt:0}));
   function place(L,now){ const side=Math.random()<0.5?-1:1; L.azT=side*(0.5+Math.random()*2.3); L.elT=-0.5+Math.random()*1.4; L.txT=(Math.random()-0.5)*0.9; L.tyT=-0.6+Math.random()*1.1; L.moveAt=now+15+Math.random()*50; }
   LT.forEach(L=>{ place(L,0); L.az=L.azT; L.el=L.elT; L.tx=L.txT; L.ty=L.tyT; });
   const cP=new Float32Array(9), cD=new Float32Array(9), cC=new Float32Array(9), cF=new Float32Array(3);
+  const paper=new Float32Array([1,1,1]);
+  // Match the two decimals shown by the density slider, including keyboard steps.
+  const colourOn=()=>Math.round(VIS.ctrl.density*100)>=20;
+  S.pulseAt=-10; S.pulseLamp=0;
+  function smoothPulse(age){
+    if(age<0 || age>=.78) return 0;
+    return age<.095 ? .5-.5*Math.cos(Math.PI*age/.095) :
+      .5+.5*Math.cos(Math.PI*(age-.095)/.685);
+  }
   function lights(now,dt,eng,run,bp){
-    // colours appear from density 0.4 (and only with weird at 0.2 or more); flicker on hits needs weird 0.4
-    const sm=x=>{ x=clamp(x,0,1); return x*x*(3-2*x); }, gate=clamp((S.dens-0.4)/0.6,0,1)*sm((S.wd-0.17)/0.06), fl=sm((S.wd-0.4)/0.1);
+    // At .20 the former full-power spots come on; the studio floods toward 1.
+    const enabled=colourOn();
+    const wash=enabled ? clamp((S.dens-.20)/.80,0,1) : 0;
+    const fl=clamp((S.wd-.4)/.1,0,1);
+    const spin=.54+.52*Math.sin(now*.23)+.19*Math.sin(now*.47)+.11*S.leadE;
+    gl.uniform1f(U.uWash,1-Math.pow(1-wash,1.45));
+    gl.uniform2f(U.uSpin,Math.cos(spin),Math.sin(spin));
+    if(!run || !enabled) S.pulseAt=-10;
+    const age=now-S.pulseAt;
+    const flash=reduce?0:smoothPulse(age)*(.24+.76*wash);
+    const tint=LT[S.pulseLamp].c;
+    for(let i=0;i<3;i++) paper[i]=1-flash*.89*(1-tint[i]);
     const act=run?TRACKS.filter(id=>eng.T[id].active):[];
     for(const L of LT){
       if(run){
@@ -2120,7 +2156,7 @@ void main(){
       // the engine's instrument LFOs swing the light and change its focus
       const lf=run&&eng.lfos.length?eng.lfoWave(eng.lfos[L.i%eng.lfos.length],bp):Math.sin(now*0.11+L.i*2.1);
       const az=L.az+0.3*lf, el=L.el+0.15*lf, r=6.5, px=r*Math.cos(el)*Math.sin(az), py=r*Math.sin(el)-0.1, pz=r*Math.cos(el)*Math.cos(az);
-      const dx=L.tx-px, dy=L.ty-py, dz=0.2-pz, dl=Math.hypot(dx,dy,dz), I=2.6*gate*L.lvl*((1-fl)+fl*(0.12+1.9*L.env)), o=L.i*3;
+      const dx=L.tx-px, dy=L.ty-py, dz=0.2-pz, dl=Math.hypot(dx,dy,dz), I=enabled ? 2.6*(.76+.24*L.lvl)*(1+1.65*wash+(.48+fl)*L.env+flash) : 0, o=L.i*3;
       cP[o]=px; cP[o+1]=py; cP[o+2]=pz; cD[o]=dx/dl; cD[o+1]=dy/dl; cD[o+2]=dz/dl; cC[o]=L.c[0]*I; cC[o+1]=L.c[1]*I; cC[o+2]=L.c[2]*I;
       cF[L.i]=Math.exp(lerp(Math.log(10),Math.log(260),0.5+0.5*lf));
     }
@@ -2152,7 +2188,7 @@ void main(){
     try{ gl=canvas.getContext('webgl2',{antialias:false,alpha:false,depth:false,premultipliedAlpha:false,powerPreference:'high-performance'}); }catch(e){ gl=null; }
     if(!gl) return false;
     try{
-      [prog,U]=program(MESH_VS,MESH_FS,['uModel','uVP','uRot','uCam','pose[0]','uDisp','uFreq','uSharp','uTime','uCp','uCd','uCc','uCf']);
+      [prog,U]=program(MESH_VS,MESH_FS,['uModel','uVP','uRot','uCam','pose[0]','uDisp','uFreq','uSharp','uTime','uWash','uSpin','uCp','uCd','uCc','uCf']);
       [post,PU]=program(POST_VS,POST_FS,['tex','k','disp','asp','time','grain','shift','paper','fog']);
     }catch(e){ console.error(e); return false; }
     samples=Math.max(1,Math.min(4,gl.getParameter(gl.MAX_SAMPLES)||1));
@@ -2205,6 +2241,16 @@ void main(){
   };
   VIS.release=function(){ S.down=false; S.lookUntil=performance.now()/1000+1.2; };
   function fire(e,mv){
+    // Sparse full-field pulses on musical changes, with a cooldown.
+    const now=performance.now()/1000;
+    const cue=e.type==='fill'||e.type==='mode'||e.type==='change';
+    const accent=(e.type==='snare'&&e.v>.72)||(e.acid&&e.acid.accent);
+    if(!reduce && colourOn() && ((cue && now-S.pulseAt>2.5) ||
+        (accent && S.dens>.55 && now-S.pulseAt>6))){
+      const bound=LT.find(l=>e.id && l.bind===e.id);
+      S.pulseLamp=bound?bound.i:(S.pulseLamp+1)%3;
+      S.pulseAt=now;
+    }
     if(e.id) for(const L of LT) if(L.bind===e.id) L.env=Math.max(L.env,e.v);
     switch(e.type){
       case 'kick': S.kickT=performance.now()/1000; S.kickE=Math.max(S.kickE,e.v); S.en+=e.v; S.zP+=0.05*e.v; break;
@@ -2322,7 +2368,7 @@ void main(){
       gl.uniform1fv(U['pose[0]'],expression(now,Math.min(.3,S.faceTime ? now-S.faceTime : dt),running && !muted && C.level>0 ? analyser : null,playTime));
       S.faceTime=now;
       const w2=clamp((S.wd-0.5)*2,0,1);
-      lights(now,dt,eng,running,eng?eng.bar+eng.step/16:0);
+      lights(now,dt,eng,running && !muted && C.level>0,eng?eng.bar+eng.step/16:0);
       gl.uniform3fv(U.uCp,cP); gl.uniform3fv(U.uCd,cD); gl.uniform3fv(U.uCc,cC); gl.uniform1fv(U.uCf,cF);
       // weird above 0.5: bumps, then spikes; the stronger, the finer and deeper
       gl.uniform1f(U.uDisp,(reduce?0.4:1)*(0.05*Math.pow(w2,0.7)+0.11*Math.pow(w2,1.5))*(1+0.35*S.kickE*w2)); gl.uniform1f(U.uFreq,lerp(2.2,12.5,w2)); gl.uniform1f(U.uSharp,lerp(1,3,w2)); gl.uniform1f(U.uTime,now);
@@ -2333,7 +2379,7 @@ void main(){
     gl.blitFramebuffer(0,0,W,H,0,0,W,H,gl.COLOR_BUFFER_BIT,gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H);
     gl.useProgram(post); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,rsTex); gl.uniform1i(PU.tex,0);
-    gl.uniform3f(PU.paper,1,1,1);
+    gl.uniform3fv(PU.paper,paper);
     gl.uniform2f(PU.fog,.5+(-1.74-cy)/(2*hv),.5+(-1.03-cy)/(2*hv));
     gl.uniform1f(PU.k,m*(0.04+0.11*S.kickE+0.28*S.chE+0.06*S.fillE+(amb?0.05*Math.sin(now*0.4):0)));
     gl.uniform1f(PU.disp,m*(0.0012+0.0045*S.hatE+0.016*S.chE+0.006*S.fillE+0.002*S.leadE+0.0015*mv*Math.sin(now*0.7)));
