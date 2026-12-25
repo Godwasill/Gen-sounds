@@ -10,12 +10,10 @@
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,100..1000&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#000; --fg:#fff; --ov:rgba(255,255,255,.66);
+  --bg:#fff; --fg:#000; --ov:#000;
   --font:"Roboto Flex",Roboto,"Helvetica Neue",Arial,sans-serif;
-  --edge:28px; color-scheme:dark;
+  --edge:28px; color-scheme:light;
 }
-@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#000; --fg:#fff; } }
-:root[data-theme="dark"]{ --bg:#000; --fg:#fff; }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);overflow:hidden;overscroll-behavior:none;touch-action:none}
 body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;font-optical-sizing:auto;font-variant-numeric:tabular-nums;
@@ -23,7 +21,7 @@ body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;fon
 #gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 
 /* numbers printed over the face */
-#ov{position:fixed;z-index:1;pointer-events:none;mix-blend-mode:difference;
+#ov{position:fixed;z-index:1;pointer-events:none;text-shadow:0 0 2px #fff,0 0 4px #fff;
   left:50%;top:50%;transform:translate(-50%,-50%);width:min(860px,calc(100vw - 560px));height:min(86vh,780px);
   display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto;
   grid-template-areas:"b1 b2" "b3 b4" "b5 b6";column-gap:clamp(40px,11vw,210px);row-gap:16px}
@@ -71,8 +69,7 @@ body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;fon
 /* phone: transport on top, parameters at the bottom */
 @media (max-width:1439px),(orientation:portrait){
   :root{--edge:14px}
-  #gl{mask-image:linear-gradient(transparent 0%,#000 16%,#000 74%,transparent 98%)}
-  .ctl{filter:drop-shadow(0 1px 2px #000)}
+  .ctl{filter:drop-shadow(0 1px 2px #ffffffaa)}
   .edge-a{top:calc(env(safe-area-inset-top,0px) + 14px);right:calc(env(safe-area-inset-right,0px) + 14px);transform:none;flex-direction:row;align-items:flex-end;flex-wrap:wrap;row-gap:8px}
   .edge-a .cord{width:16px;height:1px;margin:0 0 11px}
   .edge-b{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);left:calc(env(safe-area-inset-left,0px) + 14px);right:auto;width:min(560px,calc(100vw - 28px));
@@ -1999,7 +1996,7 @@ layout(location=7) in vec3 dp4; layout(location=13) in vec3 dn4;
 layout(location=8) in vec3 dp5; layout(location=14) in vec3 dn5;
 layout(location=15) in float finish;
 uniform float pose[6];
-out vec3 vW; out vec3 vN; out float vC; out float vFinish;
+out vec3 vW; out vec3 vN; out float vC; out float vFinish; out float vHeight;
 float h3(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float vn(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
@@ -2011,7 +2008,7 @@ void main(){
   p+=(dp0*pose[0]+dp1*pose[1]+dp2*pose[2]+dp3*pose[3]+dp4*pose[4]+dp5*pose[5])/160000.0;
   n+=(dn0*pose[0]+dn1*pose[1]+dn2*pose[2]+dn3*pose[3]+dn4*pose[4]+dn5*pose[5])/15500.0;
   n=normalize(n);
-  vFinish=finish;
+  vFinish=finish; vHeight=aPos.y-.48*smoothstep(.84,1.38,abs(aPos.x));
   if(uDisp>0.0005){
     float mask=smoothstep(0.6,0.92,aCol)*(1.0-0.9*smoothstep(0.5,0.74,aPos.z)), e=0.008, a=uDisp*mask;            // creases and the neck edge stay smooth
     vec3 q=p*uFreq+vec3(0.0,uTime*0.1,uTime*0.04); float h0=hgt(q), s=e*uFreq;
@@ -2021,7 +2018,7 @@ void main(){
   vec4 w=uModel*vec4(p,1.0); vW=w.xyz; vN=uRot*n; vC=aCol; gl_Position=uVP*w; }`;
   const MESH_FS=`#version 300 es
 precision highp float;
-in vec3 vW; in vec3 vN; in float vC; in float vFinish;
+in vec3 vW; in vec3 vN; in float vC; in float vFinish; in float vHeight;
 uniform vec3 uCam;
 uniform vec3 uCp[3]; uniform vec3 uCd[3]; uniform vec3 uCc[3]; uniform float uCf[3];
 out vec4 o;
@@ -2055,7 +2052,9 @@ void main(){
   float fresnel=pow(1.-clamp(dot(n,V),0.,1.),5.);
   col*=mix(metal,vec3(1.),fresnel)*vC*vC*clamp(1.+vFinish,.015,1.);
   col=col/(col+.72);
-  o=vec4(pow(col,vec3(.49)),1.);
+  // Premultiply the shoulders before MSAA resolve and lens dispersion.
+  float opacity=smoothstep(-1.91,-1.14,vHeight);
+  o=vec4(pow(col,vec3(.49))*opacity,opacity);
 }`;
   const POST_VS=`#version 300 es
 out vec2 vUv;
@@ -2063,19 +2062,36 @@ void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vUv=p;
   const POST_FS=`#version 300 es
 precision highp float;
 uniform sampler2D tex; uniform float k; uniform float disp; uniform float asp; uniform float time; uniform float grain; uniform vec2 shift;
+uniform vec3 paper; uniform vec2 fog;
 in vec2 vUv; out vec4 o;
 vec2 barrel(vec2 uv,float kk){ vec2 c=uv-0.5; c.x*=asp; float r2=dot(c,c)/(0.25*(asp*asp+1.0)); vec2 d=c*(1.0+kk*r2+kk*kk*0.6*r2*r2); d.x/=asp; return d+0.5; }
 float inside(vec2 u){ return step(0.0,u.x)*step(u.x,1.0)*step(0.0,u.y)*step(u.y,1.0); }
 float h12(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+vec4 layer(vec2 uv){ return texture(tex,uv)*inside(uv); }
 void main(){
   vec2 c=vUv-0.5;
   vec2 uR=barrel(0.5+c*(1.0-disp),k)+shift;
   vec2 uG=barrel(vUv,k);
   vec2 uB=barrel(0.5+c*(1.0+disp),k)-shift;
-  vec3 col=vec3(texture(tex,uR).r*inside(uR),texture(tex,uG).g*inside(uG),texture(tex,uB).b*inside(uB));
-  col*=1.0-0.45*dot(c,c);
-  col+=(h12(gl_FragCoord.xy+fract(time*7.31)*vec2(113.0,71.0))-0.5)*grain;
-  o=vec4(max(col,0.0),1.0);
+  vec4 a=layer(uR), b=layer(uG), d=layer(uB);
+  vec3 col=vec3(a.r,b.g,d.b), alpha=vec3(a.a,b.a,d.a);
+  float mist=1.-smoothstep(fog.x,fog.y,uG.y);
+  if(mist>.001){
+    // Blur in premultiplied space, so the silhouette fades into any background.
+    vec2 px=vec2(1./asp,1.)*(.005*mist);
+    vec4 soft=b*4.;
+    for(int i=0;i<8;i++){
+      float angle=float(i)*.78539816;
+      soft+=layer(uG+px*vec2(cos(angle),sin(angle)));
+    }
+    soft/=12.;
+    col=mix(col,soft.rgb,mist);
+    alpha=mix(alpha,vec3(soft.a),mist);
+  }
+  float edge=smoothstep(.0,.135,uG.y);
+  col*=1.0-0.4*dot(c,c);
+  col+=(h12(gl_FragCoord.xy+fract(time*7.31)*vec2(113.0,71.0))-0.5)*grain*alpha;
+  o=vec4(clamp(col*edge+paper*(1.-alpha*edge),0.,1.),1.);
 }`;
   let gl=null,cv=null,prog,post,meshVAO=null,nIdx=0,emptyVAO,msFB,msColor,msDepth,rsFB,rsTex,W=0,H=0,samples=4,U={},PU={};
   const S={sway:0,ph:0,kickT:-9,dens:0.55,wd:0.4,z:0.2,zV:0,zP:0,en:0,off:0,yaw:0,yawV:0,pitch:0,pitchV:0,roll:0,rollV:0,lookUntil:0,lookYaw:0,lookPitch:0,down:false,looking:false,
@@ -2137,7 +2153,7 @@ void main(){
     if(!gl) return false;
     try{
       [prog,U]=program(MESH_VS,MESH_FS,['uModel','uVP','uRot','uCam','pose[0]','uDisp','uFreq','uSharp','uTime','uCp','uCd','uCc','uCf']);
-      [post,PU]=program(POST_VS,POST_FS,['tex','k','disp','asp','time','grain','shift']);
+      [post,PU]=program(POST_VS,POST_FS,['tex','k','disp','asp','time','grain','shift','paper','fog']);
     }catch(e){ console.error(e); return false; }
     samples=Math.max(1,Math.min(4,gl.getParameter(gl.MAX_SAMPLES)||1));
     emptyVAO=gl.createVertexArray();
@@ -2297,7 +2313,7 @@ void main(){
     const M=new Float32Array([R[0][0]*s,R[1][0]*s,R[2][0]*s,0, R[0][1]*s,R[1][1]*s,R[2][1]*s,0, R[0][2]*s,R[1][2]*s,R[2][2]*s,0, 0,0,0,1]);
     const N=new Float32Array([R[0][0],R[1][0],R[2][0], R[0][1],R[1][1],R[2][1], R[0][2],R[1][2],R[2][2]]);
     gl.bindFramebuffer(gl.FRAMEBUFFER,msFB); gl.viewport(0,0,W,H);
-    gl.clearColor(0,0,0,1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.clearColor(0,0,0,0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     if(meshVAO){
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
       gl.useProgram(prog);
@@ -2317,6 +2333,8 @@ void main(){
     gl.blitFramebuffer(0,0,W,H,0,0,W,H,gl.COLOR_BUFFER_BIT,gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H);
     gl.useProgram(post); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,rsTex); gl.uniform1i(PU.tex,0);
+    gl.uniform3f(PU.paper,1,1,1);
+    gl.uniform2f(PU.fog,.5+(-1.74-cy)/(2*hv),.5+(-1.03-cy)/(2*hv));
     gl.uniform1f(PU.k,m*(0.04+0.11*S.kickE+0.28*S.chE+0.06*S.fillE+(amb?0.05*Math.sin(now*0.4):0)));
     gl.uniform1f(PU.disp,m*(0.0012+0.0045*S.hatE+0.016*S.chE+0.006*S.fillE+0.002*S.leadE+0.0015*mv*Math.sin(now*0.7)));
     gl.uniform2f(PU.shift,m*0.0025*S.chE*Math.sin(now*3.1)+m*0.0012*S.snE,0);
