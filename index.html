@@ -219,7 +219,8 @@ const PINIT={
 };
 const CHSPEC={pan:[-0.75,0.75,'lin'],dA:[0,0.7,'lin'],dB:[0,0.8,'lin'],rv:[0,1.25,'lin'],drive:[0,1,'lin']};
 const FXSPEC={dAfb:[0,0.78,'lin'],dAtone:[700,6000,'exp'],dBfb:[0,0.68,'lin'],dBtone:[1200,8000,'exp'],rvLevel:[0,1,'lin']};
-const RVSPEC=[0.7,4.5,'exp'];
+const RVSPEC=[0.7,2.2,'exp'];
+const VERB_RETURN=0.05; // linear gain relative to the original return, also for multitrack
 const DISP={kick:['tune','decay','fold'],clap:['tone','decay'],rim:['tune','dither'],chh:['cut','decay'],ohh:['cut','decay'],ride:['tune','index','decay'],
   dsyn:['tune','q','decay'],noise:['color','q'],bassA:['cut','reso'],bassB:['cut','att'],leadA:['cut','reso','fold'],leadB:['cut','decay'],leadC:['index','cut','decay']};
 // three bodies of the drum synth: value ranges (normalised) it morphs between
@@ -306,23 +307,23 @@ class FiltUnit{ // roaming resonant filter with its own limiter, inserted into o
 }
 class Verb{
   constructor(E){
-    const c=E.ctx; this.E=E; this.cur=null; this.size=2; this.wasFreeze=false;
+    const c=E.ctx; this.E=E; this.cur=null; this.size=2;
     this.inp=c.createGain(); this.hp=c.createBiquadFilter(); this.hp.type='highpass'; this.hp.frequency.value=300;
     this.shelf=c.createBiquadFilter(); this.shelf.type='highshelf'; this.shelf.frequency.value=3500; this.shelf.gain.value=4;
     this.comp=c.createDynamicsCompressor(); this.comp.threshold.value=-20; this.comp.knee.value=10; this.comp.ratio.value=5; this.comp.attack.value=0.01; this.comp.release.value=0.3;
-    this.out=c.createGain(); this.out.gain.value=1.0;
+    this.out=c.createGain(); this.out.gain.value=VERB_RETURN;
     this.inp.connect(this.hp); this.shelf.connect(this.comp); this.comp.connect(this.out);
   }
-  setSize(sec,t,first,freeze){
-    const c=this.E.ctx, conv=c.createConvolver(); conv.buffer=this.E.mkIR(sec,freeze); this.size=sec;
+  setSize(sec,t,first){
+    const c=this.E.ctx, conv=c.createConvolver(); conv.buffer=this.E.mkIR(sec); this.size=sec;
     const g=c.createGain(); g.gain.value=first?1:0; this.hp.connect(conv); conv.connect(g); g.connect(this.shelf);
     const old=this.cur;
     if(!first){
       g.gain.setTargetAtTime(1,t,0.5);
-      if(old){ old.g.gain.cancelScheduledValues(t); old.g.gain.setTargetAtTime(0,t,this.wasFreeze?1.2:0.5);
+      if(old){ old.g.gain.cancelScheduledValues(t); old.g.gain.setTargetAtTime(0,t,0.5);
         setTimeout(()=>{ try{ this.hp.disconnect(old.conv); old.conv.disconnect(); old.g.disconnect(); }catch(e){} },9000); }
     }
-    this.cur={conv,g}; this.wasFreeze=!!freeze;
+    this.cur={conv,g};
   }
 }
 
@@ -433,10 +434,10 @@ class Engine{
     this.crkBuf=cb;
   }
   crush(bits){ if(!this.crushCurves[bits]){ const L=Math.pow(2,bits-1); this.crushCurves[bits]=mkCurve(x=>Math.round(x*L)/L,4096); } return this.crushCurves[bits]; }
-  // reverb impulse: simple (diffuse, with density), spring (dispersive chirps) or freeze
-  mkIR(sec,freeze){
+  // reverb impulse: simple (diffuse, with density), spring (dispersive chirps)
+  mkIR(sec){
     const c=this.ctx, sr=c.sampleRate, n=Math.max(256,Math.floor(sec*sr)), b=c.createBuffer(2,n,sr), pre=Math.floor(sr*0.02);
-    const kind=freeze?'freeze':(this.rvKind||'simple'), dens=this.rvDens==null?1:this.rvDens;
+    const kind=this.rvKind||'simple', dens=this.rvDens==null?1:this.rvDens;
     for(let ch=0;ch<2;ch++){
       const d=b.getChannelData(ch);
       if(kind==='spring'){
@@ -446,10 +447,10 @@ class Engine{
           for(let i=0;i<L&&s0+i<n;i++){ const tt=i/L; ph+=TAU*4200*Math.pow(300/4200,tt)/sr; d[s0+i]+=Math.sin(ph)*ak*(1-tt)*0.6; } }
         let y=0; for(let i=0;i<n;i++){ y+=0.6*(d[i]-y); d[i]=y; }
       } else {
-        const p=kind==='freeze'?1:0.03+0.97*dens*dens, amp=1/Math.sqrt(p); let y=0;
+        const p=0.03+0.97*dens*dens, amp=1/Math.sqrt(p); let y=0;
         for(let i=0;i<n;i++){
-          const tt=i/n, a=kind==='freeze'?0.9:0.97-0.55*tt;
-          const env=kind==='freeze'?Math.exp(-1.4*tt)*Math.min(1,(1-tt)/0.15)*Math.min(1,i/(sr*0.3)):Math.exp(-6.9*tt);
+          const tt=i/n, a=0.97-0.55*tt;
+          const env=Math.exp(-6.9*tt);
           const x=i<pre?0:(hash(this.seed,i,950+ch)<p?(hash(this.seed,i,900+ch)*2-1)*amp:0)*env;
           y+=a*(x-y); d[i]=y;
         }
@@ -759,7 +760,7 @@ Object.assign(Engine.prototype,{
     set('dAtone',fx.dA.lp.frequency,this.fxv('dAtone',bp),0.1);
     if(!(this.gd.dB.cutUntil>t)){ set('dBfbL',fx.dB.gL.gain,fb,0.1); set('dBfbR',fx.dB.gR.gain,fb,0.1); }
     set('dBtone',fx.dB.lp.frequency,this.fxv('dBtone',bp),0.1);
-    set('rvLevel',fx.rv.out.gain,0.9+1.3*rl,0.2);
+    set('rvLevel',fx.rv.out.gain,VERB_RETURN*(0.9+1.3*rl),0.2);
     // the stronger an effect, the harder its compressor works
     set('dAthr',fx.dA.comp.threshold,-24-22*fa-(this.tape?8:0),0.2); set('dBthr',fx.dB.comp.threshold,-24-22*fbv,0.2);
     set('rvThr',fx.rv.comp.threshold,-16-12*rl-(this.rvEp?10:0)-4*clamp((fx.rv.size-2)/3,0,1),0.3);
@@ -978,8 +979,7 @@ Object.assign(Engine.prototype,{
     u.ch=null; u.free=b+8;
   },
   endRvEp(t){
-    const rv=this.fx.rv; rv.setSize(mapP(RVSPEC,this.rvSizeN),t,false,false);
-    rv.inp.gain.cancelScheduledValues(t); rv.inp.gain.setTargetAtTime(1,t+0.5,0.6);
+    const rv=this.fx.rv; rv.setSize(mapP(RVSPEC,this.rvSizeN),t,false);
     this.log('rev back');
     this.rvEp=null;
   },
@@ -1051,11 +1051,11 @@ Object.assign(Engine.prototype,{
         this.kickDecayNext=b+R.pick([512,1024]); return 'kick decay > '+to.toFixed(2);
       }
       case 'rvBig':{
-        const freeze=R.chance(0.35), cap=Math.floor((0.25*this.totalBars-this.rvBigBars)/0.75), rv=this.fx.rv;
-        const len=Math.min(freeze?R.pick([8,12,16]):R.pick([8,16,24,32]),Math.max(8,cap)), sec=freeze?R.range(14,20):R.range(5,10);
-        rv.setSize(sec,t,false,freeze); rv.inp.gain.cancelScheduledValues(t); rv.inp.gain.setTargetAtTime(freeze?2.2:1.6,t,0.2);
-        this.rvEp={end:b+len,freeze,closeAt:b+1}; this.lastRvEp=b; st.space=clamp(st.space+0.15,0,1);
-        return 'rev '+(freeze?'freeze ':'big ')+sec.toFixed(1)+'s /'+len;
+        const short=R.chance(0.35), cap=Math.floor((0.25*this.totalBars-this.rvBigBars)/0.75), rv=this.fx.rv;
+        const len=Math.min(short?R.pick([8,12,16]):R.pick([8,16,24,32]),Math.max(8,cap)), sec=short?R.range(.8,1.3):R.range(1.4,2.2);
+        rv.setSize(sec,t,false);
+        this.rvEp={end:b+len}; this.lastRvEp=b; st.space=clamp(st.space+0.15,0,1);
+        return 'rev room '+sec.toFixed(1)+'s /'+len;
       }
       case 'rot':{
         const a=this.apply({type:'out'},W,t); this._skip=this._lastOut; const c2=this.apply({type:'in'},W,t); this._skip=null;
@@ -1447,7 +1447,7 @@ Object.assign(Engine.prototype,{
     if(T.ride.active) this.rideBars++;
     for(const u of this.FU) if(u.ch&&b>=u.end) this.filtStop(u,t,b);
     if(this.FU.some(u=>u.ch)) this.filtBars++;
-    if(this.rvEp){ this.rvBigBars++; if(b>=this.rvEp.end) this.endRvEp(t); else if(this.rvEp.freeze&&b===this.rvEp.closeAt) this.fx.rv.inp.gain.setTargetAtTime(0,t,0.35); }
+    if(this.rvEp){ this.rvBigBars++; if(b>=this.rvEp.end) this.endRvEp(t); }
     if(this.crk){ this.crkBars++;
       if(b>=this.crk.end){ this.crkG.gain.cancelScheduledValues(t); this.crkG.gain.setTargetAtTime(0,t,bar*0.8); this.crk=null; }
       else this.crkG.gain.setTargetAtTime(this.crk.lvl*(0.2+0.8*Math.pow(hash(this.seed,b,1900),0.7)),t,bar*0.5); }
@@ -1726,7 +1726,7 @@ Object.assign(Engine.prototype,{
     const b4=lines.join('\n');
     const sd=15/this.bpm, red=typeof this.comp.reduction==='number'?this.comp.reduction:0;
     const b5=['dly1 '+this.dAsteps+'/16 '+f3(this.dAsteps*sd)+'s fb '+f2(this.fxv('dAfb',bp))+' '+this.fxv('dAtone',bp).toFixed(0)+'hz','dly2 '+this.dBsteps+'/16 '+f3(this.dBsteps*sd)+'s fb '+f2(this.fxv('dBfb',bp)),
-      'rev '+f2(this.fx.rv.size)+'s lvl '+f2(this.fxv('rvLevel',bp))+(this.rvEp?(this.rvEp.freeze?' freeze':' big'):''),'comp '+red.toFixed(1)+'db',
+      'rev '+f2(this.fx.rv.size)+'s lvl '+f2(this.fxv('rvLevel',bp))+(this.rvEp?' room':''),'comp '+red.toFixed(1)+'db',
       'guard '+this.gd.dA.cuts+' '+this.gd.dB.cuts+'  ret '+(20*Math.log10(this.gd.dA.ro+1e-6)).toFixed(0)+' '+(20*Math.log10(this.gd.dB.ro+1e-6)).toFixed(0)+'db','dub filter '+this.dubMode,
       'field '+this.field.name+' '+this.field.root+' '+mtof(this.field.root).toFixed(2)+'hz','row '+this.field.row.join(' ')]
       .concat(this.FU.filter(u=>u.ch).map(u=>'flt'+u.i+' '+u.type.slice(0,2)+' '+u.ch+' '+Math.round(u.f.frequency.value)+'hz q'+u.f.Q.value.toFixed(1)),this.crk?['crackle '+this.crkG.gain.value.toFixed(3)]:[],
