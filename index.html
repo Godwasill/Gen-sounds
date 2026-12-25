@@ -678,7 +678,7 @@ Object.assign(Engine.prototype,{
   activeIds(){ return TRACKS.filter(id=>this.T[id].active&&this.T[id].leaving==null); }, // a track that is fading out no longer counts
   maxLfos(){ return 1+Math.round(this.wLive*2); },
   stepDur(){ return 15/this.bpm; },
-  emit(type,t,v){ this.events.push({type,t,v,id:this._eid}); if(this.events.length>900) this.events.splice(0,450); },
+  emit(type,t,v,acid=null){ this.events.push({type,t,v,id:this._eid,acid}); if(this.events.length>900) this.events.splice(0,450); },
 
   // ----- transport -----
   start(){
@@ -786,7 +786,8 @@ Object.assign(Engine.prototype,{
       case 'noise': this.hitNoise(t,v,P,st.l?st.l*sd:0); this.emit('hat',t,v*0.4); break;
       case 'bassA': this.V.bassA.note(t,this.pitch(st.dg,0),v,P); this.emit('bass',t,v); break;
       case 'bassB': this.V.bassB.note(t,this.pitch(st.dg,0),v,P,(st.l||4)*sd); this.emit('bass',t,v*0.7); break;
-      case 'leadA': this.V.leadA.note(t,st.st!=null?this.acidNote(st.st):this.pitch(st.dg,24),v,P,sd,st); this.emit('lead',t,v); break;
+      case 'leadA': this.V.leadA.note(t,st.st!=null?this.acidNote(st.st):this.pitch(st.dg,24),v,P,sd,st);
+        this.emit('lead',t,v,{duration:sd*(st.sl?1.6:(st.gate||.55)),accent:!!st.acc}); break;
       case 'leadB': this.hitLeadB(t,v,P,st,sd); this.emit('lead',t,v); break;
       case 'leadC': this.hitLeadC(t,v,P,st,sd); this.emit('lead',t,v); break;
     }
@@ -2195,7 +2196,9 @@ void main(){
       case 'snare': S.snE=Math.max(S.snE,e.v); S.en+=0.8*e.v; S.rollV+=(Math.random()<0.5?-1:1)*0.12*e.v*(0.2+mv); break;
       case 'perc': S.hatE=Math.min(1,S.hatE+0.25*e.v); S.en+=0.4*e.v; break;
       case 'bass': S.bassE=Math.max(S.bassE,e.v); S.en+=0.5*e.v; break;
-      case 'lead': S.leadE=Math.max(S.leadE,e.v); S.en+=0.5*e.v; break;
+      case 'lead':
+        if(e.id==='leadA' && e.acid) S.acid=e;
+        S.leadE=Math.max(S.leadE,e.v); S.en+=0.5*e.v; break;
       case 'change': S.chE=Math.min(1,0.5+0.2*e.v); S.chK=e.v; S.off=(Math.random()*2-1)*0.3; break;
       case 'fill': S.fillE=1; break;
       case 'mode': S.chE=1; S.chK=3; S.off=e.v?-0.3:0; break;
@@ -2210,8 +2213,8 @@ void main(){
   }
   const face=new Float32Array(6), envelope=new Float32Array(4);
   const edges=[32,154,590,2650,11500], attack=[.026,.06,.044,.031], release=[.125,.24,.175,.112];
-  let spectrum, nextBlink=0, blink=-5, slow=0;
-  function expression(now,dt,an){
+  let spectrum, nextBlink=0, blink=-5, slow=0, jaw=0;
+  function expression(now,dt,an,playTime){
     if(an){
       if(!spectrum) spectrum=new Float32Array(an.frequencyBinCount);
       an.getFloatFrequencyData(spectrum);
@@ -2234,8 +2237,19 @@ void main(){
       blink=now; nextBlink=now+2.1+1.65*mid;
     }
     const pulse=Math.exp(-(((now-blink-.09)/.077)**2));
-    face[0]=.74*bass+.31*body+.11*mid;face[1]=.7*body+.23*mid;
-    face[2]=.53*slow+.31*mid;face[3]=(.22*air+.6*slow)*(.85+.35*tilt);
+    // Only scheduled Acid notes open the mouth. Follow their gate, accent and slide.
+    if(!an) S.acid=null;
+    const note=S.acid;
+    let target=0;
+    if(note){
+      const tail=Math.max(0,playTime-note.t-Math.max(.045,note.acid.duration));
+      target=note.v*(note.acid.accent?1.13:.84)*Math.exp(-tail/.064);
+      if(tail>.45) S.acid=null;
+    }
+    jaw+=(target-jaw)*(1-Math.exp(-dt/(target>jaw ? .019 : .054)));
+    if(jaw<.001) jaw=0;
+    face[0]=jaw; face[1]=jaw*(.34+.37*body); face[2]=jaw*(.22+.29*mid);
+    face[3]=(.22*air+.6*slow)*(.85+.35*tilt);
     face[4]=(.22*air+.6*slow)*(.85-.35*tilt);face[5]=pulse+.16*air;
     for(let i=0;i<6;i++) face[i]=Math.min(1,face[i])*(reduce ? .4 : 1);
     return face;
@@ -2246,7 +2260,9 @@ void main(){
     if(!VIS.ok) return;
     const now=nowMs/1000, dt=Math.min(0.05,Math.max(0.001,now-(S.last||now))); S.last=now;
     const mv=eng?eng.ctrl.weird:0.3;
-    if(eng&&actx){ const at=actx.currentTime-(actx.outputLatency||0)-(actx.baseLatency||0), q=eng.events; let n=0; while(n<q.length&&q[n].t<=at){ fire(q[n],mv); n++; } if(n) q.splice(0,n); }
+    if(S.engine!==eng){ S.engine=eng; S.acid=null; jaw=0; }
+    const playTime=actx ? actx.currentTime-(actx.outputLatency||0)-(actx.baseLatency||0) : 0;
+    if(eng&&actx){ const at=playTime, q=eng.events; let n=0; while(n<q.length&&q[n].t<=at){ fire(q[n],mv); n++; } if(n) q.splice(0,n); }
     const dec=(x,tau)=>x*Math.exp(-dt/tau);
     S.kickE=dec(S.kickE,0.11); S.hatE=dec(S.hatE,0.05); S.snE=dec(S.snE,0.12); S.bassE=dec(S.bassE,0.2); S.leadE=dec(S.leadE,0.3); S.chE=dec(S.chE,1.3); S.fillE=dec(S.fillE,0.6);
     const amb=eng&&eng.mode==='ambient';
@@ -2287,7 +2303,7 @@ void main(){
       gl.useProgram(prog);
       gl.uniformMatrix4fv(U.uModel,false,M); gl.uniformMatrix4fv(U.uVP,false,VP); gl.uniformMatrix3fv(U.uRot,false,N);
       gl.uniform3f(U.uCam,0,cy,d);
-      gl.uniform1fv(U['pose[0]'],expression(now,Math.min(.3,S.faceTime ? now-S.faceTime : dt),running && !muted ? analyser : null));
+      gl.uniform1fv(U['pose[0]'],expression(now,Math.min(.3,S.faceTime ? now-S.faceTime : dt),running && !muted && C.level>0 ? analyser : null,playTime));
       S.faceTime=now;
       const w2=clamp((S.wd-0.5)*2,0,1);
       lights(now,dt,eng,running,eng?eng.bar+eng.step/16:0);
