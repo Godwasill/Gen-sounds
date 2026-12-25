@@ -10,12 +10,10 @@
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,100..1000&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#000; --fg:#fff; --ov:rgba(255,255,255,.66);
+  --bg:#fff; --fg:#000; --ov:#000;
   --font:"Roboto Flex",Roboto,"Helvetica Neue",Arial,sans-serif;
-  --edge:28px; color-scheme:dark;
+  --edge:28px; color-scheme:light;
 }
-@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#000; --fg:#fff; } }
-:root[data-theme="dark"]{ --bg:#000; --fg:#fff; }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);overflow:hidden;overscroll-behavior:none;touch-action:none}
 body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;font-optical-sizing:auto;font-variant-numeric:tabular-nums;
@@ -23,7 +21,7 @@ body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;fon
 #gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 
 /* numbers printed over the face */
-#ov{position:fixed;z-index:1;pointer-events:none;mix-blend-mode:difference;
+#ov{position:fixed;z-index:1;pointer-events:none;text-shadow:0 0 2px #fff,0 0 4px #fff;
   left:50%;top:50%;transform:translate(-50%,-50%);width:min(860px,calc(100vw - 560px));height:min(86vh,780px);
   display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto;
   grid-template-areas:"b1 b2" "b3 b4" "b5 b6";column-gap:clamp(40px,11vw,210px);row-gap:16px}
@@ -71,8 +69,7 @@ body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;fon
 /* phone: transport on top, parameters at the bottom */
 @media (max-width:1439px),(orientation:portrait){
   :root{--edge:14px}
-  #gl{mask-image:linear-gradient(transparent 0%,#000 16%,#000 74%,transparent 98%)}
-  .ctl{filter:drop-shadow(0 1px 2px #000)}
+  .ctl{filter:drop-shadow(0 1px 2px #ffffffaa)}
   .edge-a{top:calc(env(safe-area-inset-top,0px) + 14px);right:calc(env(safe-area-inset-right,0px) + 14px);transform:none;flex-direction:row;align-items:flex-end;flex-wrap:wrap;row-gap:8px}
   .edge-a .cord{width:16px;height:1px;margin:0 0 11px}
   .edge-b{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);left:calc(env(safe-area-inset-left,0px) + 14px);right:auto;width:min(560px,calc(100vw - 28px));
@@ -219,7 +216,8 @@ const PINIT={
 };
 const CHSPEC={pan:[-0.75,0.75,'lin'],dA:[0,0.7,'lin'],dB:[0,0.8,'lin'],rv:[0,1.25,'lin'],drive:[0,1,'lin']};
 const FXSPEC={dAfb:[0,0.78,'lin'],dAtone:[700,6000,'exp'],dBfb:[0,0.68,'lin'],dBtone:[1200,8000,'exp'],rvLevel:[0,1,'lin']};
-const RVSPEC=[0.7,4.5,'exp'];
+const RVSPEC=[0.7,2.2,'exp'];
+const VERB_RETURN=0.05; // linear gain relative to the original return, also for multitrack
 const DISP={kick:['tune','decay','fold'],clap:['tone','decay'],rim:['tune','dither'],chh:['cut','decay'],ohh:['cut','decay'],ride:['tune','index','decay'],
   dsyn:['tune','q','decay'],noise:['color','q'],bassA:['cut','reso'],bassB:['cut','att'],leadA:['cut','reso','fold'],leadB:['cut','decay'],leadC:['index','cut','decay']};
 // three bodies of the drum synth: value ranges (normalised) it morphs between
@@ -306,23 +304,23 @@ class FiltUnit{ // roaming resonant filter with its own limiter, inserted into o
 }
 class Verb{
   constructor(E){
-    const c=E.ctx; this.E=E; this.cur=null; this.size=2; this.wasFreeze=false;
+    const c=E.ctx; this.E=E; this.cur=null; this.size=2;
     this.inp=c.createGain(); this.hp=c.createBiquadFilter(); this.hp.type='highpass'; this.hp.frequency.value=300;
     this.shelf=c.createBiquadFilter(); this.shelf.type='highshelf'; this.shelf.frequency.value=3500; this.shelf.gain.value=4;
     this.comp=c.createDynamicsCompressor(); this.comp.threshold.value=-20; this.comp.knee.value=10; this.comp.ratio.value=5; this.comp.attack.value=0.01; this.comp.release.value=0.3;
-    this.out=c.createGain(); this.out.gain.value=1.0;
+    this.out=c.createGain(); this.out.gain.value=VERB_RETURN;
     this.inp.connect(this.hp); this.shelf.connect(this.comp); this.comp.connect(this.out);
   }
-  setSize(sec,t,first,freeze){
-    const c=this.E.ctx, conv=c.createConvolver(); conv.buffer=this.E.mkIR(sec,freeze); this.size=sec;
+  setSize(sec,t,first){
+    const c=this.E.ctx, conv=c.createConvolver(); conv.buffer=this.E.mkIR(sec); this.size=sec;
     const g=c.createGain(); g.gain.value=first?1:0; this.hp.connect(conv); conv.connect(g); g.connect(this.shelf);
     const old=this.cur;
     if(!first){
       g.gain.setTargetAtTime(1,t,0.5);
-      if(old){ old.g.gain.cancelScheduledValues(t); old.g.gain.setTargetAtTime(0,t,this.wasFreeze?1.2:0.5);
+      if(old){ old.g.gain.cancelScheduledValues(t); old.g.gain.setTargetAtTime(0,t,0.5);
         setTimeout(()=>{ try{ this.hp.disconnect(old.conv); old.conv.disconnect(); old.g.disconnect(); }catch(e){} },9000); }
     }
-    this.cur={conv,g}; this.wasFreeze=!!freeze;
+    this.cur={conv,g};
   }
 }
 
@@ -433,10 +431,10 @@ class Engine{
     this.crkBuf=cb;
   }
   crush(bits){ if(!this.crushCurves[bits]){ const L=Math.pow(2,bits-1); this.crushCurves[bits]=mkCurve(x=>Math.round(x*L)/L,4096); } return this.crushCurves[bits]; }
-  // reverb impulse: simple (diffuse, with density), spring (dispersive chirps) or freeze
-  mkIR(sec,freeze){
+  // reverb impulse: simple (diffuse, with density), spring (dispersive chirps)
+  mkIR(sec){
     const c=this.ctx, sr=c.sampleRate, n=Math.max(256,Math.floor(sec*sr)), b=c.createBuffer(2,n,sr), pre=Math.floor(sr*0.02);
-    const kind=freeze?'freeze':(this.rvKind||'simple'), dens=this.rvDens==null?1:this.rvDens;
+    const kind=this.rvKind||'simple', dens=this.rvDens==null?1:this.rvDens;
     for(let ch=0;ch<2;ch++){
       const d=b.getChannelData(ch);
       if(kind==='spring'){
@@ -446,10 +444,10 @@ class Engine{
           for(let i=0;i<L&&s0+i<n;i++){ const tt=i/L; ph+=TAU*4200*Math.pow(300/4200,tt)/sr; d[s0+i]+=Math.sin(ph)*ak*(1-tt)*0.6; } }
         let y=0; for(let i=0;i<n;i++){ y+=0.6*(d[i]-y); d[i]=y; }
       } else {
-        const p=kind==='freeze'?1:0.03+0.97*dens*dens, amp=1/Math.sqrt(p); let y=0;
+        const p=0.03+0.97*dens*dens, amp=1/Math.sqrt(p); let y=0;
         for(let i=0;i<n;i++){
-          const tt=i/n, a=kind==='freeze'?0.9:0.97-0.55*tt;
-          const env=kind==='freeze'?Math.exp(-1.4*tt)*Math.min(1,(1-tt)/0.15)*Math.min(1,i/(sr*0.3)):Math.exp(-6.9*tt);
+          const tt=i/n, a=0.97-0.55*tt;
+          const env=Math.exp(-6.9*tt);
           const x=i<pre?0:(hash(this.seed,i,950+ch)<p?(hash(this.seed,i,900+ch)*2-1)*amp:0)*env;
           y+=a*(x-y); d[i]=y;
         }
@@ -677,7 +675,7 @@ Object.assign(Engine.prototype,{
   activeIds(){ return TRACKS.filter(id=>this.T[id].active&&this.T[id].leaving==null); }, // a track that is fading out no longer counts
   maxLfos(){ return 1+Math.round(this.wLive*2); },
   stepDur(){ return 15/this.bpm; },
-  emit(type,t,v){ this.events.push({type,t,v,id:this._eid}); if(this.events.length>900) this.events.splice(0,450); },
+  emit(type,t,v,acid=null){ this.events.push({type,t,v,id:this._eid,acid}); if(this.events.length>900) this.events.splice(0,450); },
 
   // ----- transport -----
   start(){
@@ -759,7 +757,7 @@ Object.assign(Engine.prototype,{
     set('dAtone',fx.dA.lp.frequency,this.fxv('dAtone',bp),0.1);
     if(!(this.gd.dB.cutUntil>t)){ set('dBfbL',fx.dB.gL.gain,fb,0.1); set('dBfbR',fx.dB.gR.gain,fb,0.1); }
     set('dBtone',fx.dB.lp.frequency,this.fxv('dBtone',bp),0.1);
-    set('rvLevel',fx.rv.out.gain,0.9+1.3*rl,0.2);
+    set('rvLevel',fx.rv.out.gain,VERB_RETURN*(0.9+1.3*rl),0.2);
     // the stronger an effect, the harder its compressor works
     set('dAthr',fx.dA.comp.threshold,-24-22*fa-(this.tape?8:0),0.2); set('dBthr',fx.dB.comp.threshold,-24-22*fbv,0.2);
     set('rvThr',fx.rv.comp.threshold,-16-12*rl-(this.rvEp?10:0)-4*clamp((fx.rv.size-2)/3,0,1),0.3);
@@ -785,7 +783,8 @@ Object.assign(Engine.prototype,{
       case 'noise': this.hitNoise(t,v,P,st.l?st.l*sd:0); this.emit('hat',t,v*0.4); break;
       case 'bassA': this.V.bassA.note(t,this.pitch(st.dg,0),v,P); this.emit('bass',t,v); break;
       case 'bassB': this.V.bassB.note(t,this.pitch(st.dg,0),v,P,(st.l||4)*sd); this.emit('bass',t,v*0.7); break;
-      case 'leadA': this.V.leadA.note(t,st.st!=null?this.acidNote(st.st):this.pitch(st.dg,24),v,P,sd,st); this.emit('lead',t,v); break;
+      case 'leadA': this.V.leadA.note(t,st.st!=null?this.acidNote(st.st):this.pitch(st.dg,24),v,P,sd,st);
+        this.emit('lead',t,v,{duration:sd*(st.sl?1.6:(st.gate||.55)),accent:!!st.acc}); break;
       case 'leadB': this.hitLeadB(t,v,P,st,sd); this.emit('lead',t,v); break;
       case 'leadC': this.hitLeadC(t,v,P,st,sd); this.emit('lead',t,v); break;
     }
@@ -978,8 +977,7 @@ Object.assign(Engine.prototype,{
     u.ch=null; u.free=b+8;
   },
   endRvEp(t){
-    const rv=this.fx.rv; rv.setSize(mapP(RVSPEC,this.rvSizeN),t,false,false);
-    rv.inp.gain.cancelScheduledValues(t); rv.inp.gain.setTargetAtTime(1,t+0.5,0.6);
+    const rv=this.fx.rv; rv.setSize(mapP(RVSPEC,this.rvSizeN),t,false);
     this.log('rev back');
     this.rvEp=null;
   },
@@ -1051,11 +1049,11 @@ Object.assign(Engine.prototype,{
         this.kickDecayNext=b+R.pick([512,1024]); return 'kick decay > '+to.toFixed(2);
       }
       case 'rvBig':{
-        const freeze=R.chance(0.35), cap=Math.floor((0.25*this.totalBars-this.rvBigBars)/0.75), rv=this.fx.rv;
-        const len=Math.min(freeze?R.pick([8,12,16]):R.pick([8,16,24,32]),Math.max(8,cap)), sec=freeze?R.range(14,20):R.range(5,10);
-        rv.setSize(sec,t,false,freeze); rv.inp.gain.cancelScheduledValues(t); rv.inp.gain.setTargetAtTime(freeze?2.2:1.6,t,0.2);
-        this.rvEp={end:b+len,freeze,closeAt:b+1}; this.lastRvEp=b; st.space=clamp(st.space+0.15,0,1);
-        return 'rev '+(freeze?'freeze ':'big ')+sec.toFixed(1)+'s /'+len;
+        const short=R.chance(0.35), cap=Math.floor((0.25*this.totalBars-this.rvBigBars)/0.75), rv=this.fx.rv;
+        const len=Math.min(short?R.pick([8,12,16]):R.pick([8,16,24,32]),Math.max(8,cap)), sec=short?R.range(.8,1.3):R.range(1.4,2.2);
+        rv.setSize(sec,t,false);
+        this.rvEp={end:b+len}; this.lastRvEp=b; st.space=clamp(st.space+0.15,0,1);
+        return 'rev room '+sec.toFixed(1)+'s /'+len;
       }
       case 'rot':{
         const a=this.apply({type:'out'},W,t); this._skip=this._lastOut; const c2=this.apply({type:'in'},W,t); this._skip=null;
@@ -1447,7 +1445,7 @@ Object.assign(Engine.prototype,{
     if(T.ride.active) this.rideBars++;
     for(const u of this.FU) if(u.ch&&b>=u.end) this.filtStop(u,t,b);
     if(this.FU.some(u=>u.ch)) this.filtBars++;
-    if(this.rvEp){ this.rvBigBars++; if(b>=this.rvEp.end) this.endRvEp(t); else if(this.rvEp.freeze&&b===this.rvEp.closeAt) this.fx.rv.inp.gain.setTargetAtTime(0,t,0.35); }
+    if(this.rvEp){ this.rvBigBars++; if(b>=this.rvEp.end) this.endRvEp(t); }
     if(this.crk){ this.crkBars++;
       if(b>=this.crk.end){ this.crkG.gain.cancelScheduledValues(t); this.crkG.gain.setTargetAtTime(0,t,bar*0.8); this.crk=null; }
       else this.crkG.gain.setTargetAtTime(this.crk.lvl*(0.2+0.8*Math.pow(hash(this.seed,b,1900),0.7)),t,bar*0.5); }
@@ -1726,7 +1724,7 @@ Object.assign(Engine.prototype,{
     const b4=lines.join('\n');
     const sd=15/this.bpm, red=typeof this.comp.reduction==='number'?this.comp.reduction:0;
     const b5=['dly1 '+this.dAsteps+'/16 '+f3(this.dAsteps*sd)+'s fb '+f2(this.fxv('dAfb',bp))+' '+this.fxv('dAtone',bp).toFixed(0)+'hz','dly2 '+this.dBsteps+'/16 '+f3(this.dBsteps*sd)+'s fb '+f2(this.fxv('dBfb',bp)),
-      'rev '+f2(this.fx.rv.size)+'s lvl '+f2(this.fxv('rvLevel',bp))+(this.rvEp?(this.rvEp.freeze?' freeze':' big'):''),'comp '+red.toFixed(1)+'db',
+      'rev '+f2(this.fx.rv.size)+'s lvl '+f2(this.fxv('rvLevel',bp))+(this.rvEp?' room':''),'comp '+red.toFixed(1)+'db',
       'guard '+this.gd.dA.cuts+' '+this.gd.dB.cuts+'  ret '+(20*Math.log10(this.gd.dA.ro+1e-6)).toFixed(0)+' '+(20*Math.log10(this.gd.dB.ro+1e-6)).toFixed(0)+'db','dub filter '+this.dubMode,
       'field '+this.field.name+' '+this.field.root+' '+mtof(this.field.root).toFixed(2)+'hz','row '+this.field.row.join(' ')]
       .concat(this.FU.filter(u=>u.ch).map(u=>'flt'+u.i+' '+u.type.slice(0,2)+' '+u.ch+' '+Math.round(u.f.frequency.value)+'hz q'+u.f.Q.value.toFixed(1)),this.crk?['crackle '+this.crkG.gain.value.toFixed(3)]:[],
@@ -1998,7 +1996,7 @@ layout(location=7) in vec3 dp4; layout(location=13) in vec3 dn4;
 layout(location=8) in vec3 dp5; layout(location=14) in vec3 dn5;
 layout(location=15) in float finish;
 uniform float pose[6];
-out vec3 vW; out vec3 vN; out float vC; out float vFinish;
+out vec3 vW; out vec3 vN; out float vC; out float vFinish; out float vHeight;
 float h3(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float vn(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
@@ -2010,7 +2008,7 @@ void main(){
   p+=(dp0*pose[0]+dp1*pose[1]+dp2*pose[2]+dp3*pose[3]+dp4*pose[4]+dp5*pose[5])/160000.0;
   n+=(dn0*pose[0]+dn1*pose[1]+dn2*pose[2]+dn3*pose[3]+dn4*pose[4]+dn5*pose[5])/15500.0;
   n=normalize(n);
-  vFinish=finish;
+  vFinish=finish; vHeight=aPos.y-.48*smoothstep(.84,1.38,abs(aPos.x));
   if(uDisp>0.0005){
     float mask=smoothstep(0.6,0.92,aCol)*(1.0-0.9*smoothstep(0.5,0.74,aPos.z)), e=0.008, a=uDisp*mask;            // creases and the neck edge stay smooth
     vec3 q=p*uFreq+vec3(0.0,uTime*0.1,uTime*0.04); float h0=hgt(q), s=e*uFreq;
@@ -2020,8 +2018,9 @@ void main(){
   vec4 w=uModel*vec4(p,1.0); vW=w.xyz; vN=uRot*n; vC=aCol; gl_Position=uVP*w; }`;
   const MESH_FS=`#version 300 es
 precision highp float;
-in vec3 vW; in vec3 vN; in float vC; in float vFinish;
+in vec3 vW; in vec3 vN; in float vC; in float vFinish; in float vHeight;
 uniform vec3 uCam;
+uniform float uWash; uniform vec2 uSpin;
 uniform vec3 uCp[3]; uniform vec3 uCd[3]; uniform vec3 uCc[3]; uniform float uCf[3];
 out vec4 o;
 float lobe(vec3 r,vec3 axis,float k){return pow(max(0.0,dot(r,normalize(axis))),k);}
@@ -2044,17 +2043,35 @@ vec3 studio(vec3 r){
 }
 void main(){
   vec3 n=normalize(vN), V=normalize(uCam-vW), R=reflect(-V,n);
-  vec3 col=studio(R);
+  vec3 base=studio(R), spots=vec3(0.);
+  // Three broad reflected softboxes move around the head. Fixed spacing keeps
+  // all three hues present even when the instrument lights point the same way.
+  vec2 q=mat2(uSpin.x,uSpin.y,-uSpin.y,uSpin.x)*R.xy;
+  vec3 field=vec3(0.);
+  float total=0.;
   for(int i=0;i<3;i++){
     vec3 L=normalize(uCp[i]-vW);
     float cone=pow(max(dot(-L,uCd[i]),0.),uCf[i]);
-    col+=uCc[i]*cone*(.03+1.3*lobe(R,L,46.));
+    spots+=uCc[i]*cone*(.03+1.3*lobe(R,L,46.));
+    vec2 dir=i==0?vec2(1.,0.):(i==1?vec2(-.5,.8660254):vec2(-.5,-.8660254));
+    float level=max(max(uCc[i].r,uCc[i].g),uCc[i].b);
+    float weight=exp2(5.*dot(q,dir)+1.5*dot(L,R)+.55*R.z*float(i-1))*(.8+.085*level);
+    vec3 hue=uCc[i]/max(.001,level);
+    field+=weight*hue*hue;
+    total+=weight;
   }
+  vec3 tint=field/max(.001,total);
+  // Recolour the studio itself at high density, retaining chrome contrast.
+  vec3 col=base+spots;
+  vec3 flood=(base*1.45+.135)*tint+spots*tint*.72;
+  col=mix(col,flood,uWash);
   vec3 metal=mix(vec3(.79,.83,.89),vec3(.084,.094,.116),smoothstep(.1,.98,vFinish));
   float fresnel=pow(1.-clamp(dot(n,V),0.,1.),5.);
   col*=mix(metal,vec3(1.),fresnel)*vC*vC*clamp(1.+vFinish,.015,1.);
   col=col/(col+.72);
-  o=vec4(pow(col,vec3(.49)),1.);
+  // Premultiply the shoulders before MSAA resolve and lens dispersion.
+  float opacity=smoothstep(-1.91,-1.14,vHeight);
+  o=vec4(pow(col,vec3(.49))*opacity,opacity);
 }`;
   const POST_VS=`#version 300 es
 out vec2 vUv;
@@ -2062,32 +2079,68 @@ void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vUv=p;
   const POST_FS=`#version 300 es
 precision highp float;
 uniform sampler2D tex; uniform float k; uniform float disp; uniform float asp; uniform float time; uniform float grain; uniform vec2 shift;
+uniform vec3 paper; uniform vec2 fog;
 in vec2 vUv; out vec4 o;
 vec2 barrel(vec2 uv,float kk){ vec2 c=uv-0.5; c.x*=asp; float r2=dot(c,c)/(0.25*(asp*asp+1.0)); vec2 d=c*(1.0+kk*r2+kk*kk*0.6*r2*r2); d.x/=asp; return d+0.5; }
 float inside(vec2 u){ return step(0.0,u.x)*step(u.x,1.0)*step(0.0,u.y)*step(u.y,1.0); }
 float h12(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+vec4 layer(vec2 uv){ return texture(tex,uv)*inside(uv); }
 void main(){
   vec2 c=vUv-0.5;
   vec2 uR=barrel(0.5+c*(1.0-disp),k)+shift;
   vec2 uG=barrel(vUv,k);
   vec2 uB=barrel(0.5+c*(1.0+disp),k)-shift;
-  vec3 col=vec3(texture(tex,uR).r*inside(uR),texture(tex,uG).g*inside(uG),texture(tex,uB).b*inside(uB));
-  col*=1.0-0.45*dot(c,c);
-  col+=(h12(gl_FragCoord.xy+fract(time*7.31)*vec2(113.0,71.0))-0.5)*grain;
-  o=vec4(max(col,0.0),1.0);
+  vec4 a=layer(uR), b=layer(uG), d=layer(uB);
+  vec3 col=vec3(a.r,b.g,d.b), alpha=vec3(a.a,b.a,d.a);
+  float mist=1.-smoothstep(fog.x,fog.y,uG.y);
+  if(mist>.001){
+    // Blur in premultiplied space, so the silhouette fades into any background.
+    vec2 px=vec2(1./asp,1.)*(.005*mist);
+    vec4 soft=b*4.;
+    for(int i=0;i<8;i++){
+      float angle=float(i)*.78539816;
+      soft+=layer(uG+px*vec2(cos(angle),sin(angle)));
+    }
+    soft/=12.;
+    col=mix(col,soft.rgb,mist);
+    alpha=mix(alpha,vec3(soft.a),mist);
+  }
+  float edge=smoothstep(.0,.135,uG.y);
+  col*=1.0-0.4*dot(c,c);
+  col+=(h12(gl_FragCoord.xy+fract(time*7.31)*vec2(113.0,71.0))-0.5)*grain*alpha;
+  o=vec4(clamp(col*edge+paper*(1.-alpha*edge),0.,1.),1.);
 }`;
   let gl=null,cv=null,prog,post,meshVAO=null,nIdx=0,emptyVAO,msFB,msColor,msDepth,rsFB,rsTex,W=0,H=0,samples=4,U={},PU={};
   const S={sway:0,ph:0,kickT:-9,dens:0.55,wd:0.4,z:0.2,zV:0,zP:0,en:0,off:0,yaw:0,yawV:0,pitch:0,pitchV:0,roll:0,rollV:0,lookUntil:0,lookYaw:0,lookPitch:0,down:false,looking:false,
     kickE:0,hatE:0,snE:0,bassE:0,leadE:0,chE:0,chK:1,fillE:0,last:0,aspect:1};
   const reduce=typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   // three coloured lights, each with a life of its own: bound to a random instrument, it may hang, go out or move when that instrument stops
-  const LT=[[1,0.42,0.06],[0.5,0.16,1],[0.55,1,0.08]].map((c,i)=>({i,c,az:0,el:0,tx:0,ty:0,azT:0,elT:0,txT:0,tyT:0,lvl:0,lvlT:1,bind:null,env:0,hold:0,moveAt:0}));
+  const LT=[[1,0.42,0.06],[0.5,0.16,1],[0.55,1,0.08]].map((c,i)=>({i,c,az:0,el:0,tx:0,ty:0,azT:0,elT:0,txT:0,tyT:0,lvl:1,lvlT:1,bind:null,env:0,hold:0,moveAt:0}));
   function place(L,now){ const side=Math.random()<0.5?-1:1; L.azT=side*(0.5+Math.random()*2.3); L.elT=-0.5+Math.random()*1.4; L.txT=(Math.random()-0.5)*0.9; L.tyT=-0.6+Math.random()*1.1; L.moveAt=now+15+Math.random()*50; }
   LT.forEach(L=>{ place(L,0); L.az=L.azT; L.el=L.elT; L.tx=L.txT; L.ty=L.tyT; });
   const cP=new Float32Array(9), cD=new Float32Array(9), cC=new Float32Array(9), cF=new Float32Array(3);
+  const paper=new Float32Array([1,1,1]);
+  // Match the two decimals shown by the density slider, including keyboard steps.
+  const colourOn=()=>Math.round(VIS.ctrl.density*100)>=20;
+  S.pulseAt=-10; S.pulseLamp=0;
+  function smoothPulse(age){
+    if(age<0 || age>=.78) return 0;
+    return age<.095 ? .5-.5*Math.cos(Math.PI*age/.095) :
+      .5+.5*Math.cos(Math.PI*(age-.095)/.685);
+  }
   function lights(now,dt,eng,run,bp){
-    // colours appear from density 0.4 (and only with weird at 0.2 or more); flicker on hits needs weird 0.4
-    const sm=x=>{ x=clamp(x,0,1); return x*x*(3-2*x); }, gate=clamp((S.dens-0.4)/0.6,0,1)*sm((S.wd-0.17)/0.06), fl=sm((S.wd-0.4)/0.1);
+    // At .20 the former full-power spots come on; the studio floods toward 1.
+    const enabled=colourOn();
+    const wash=enabled ? clamp((S.dens-.20)/.80,0,1) : 0;
+    const fl=clamp((S.wd-.4)/.1,0,1);
+    const spin=.54+.52*Math.sin(now*.23)+.19*Math.sin(now*.47)+.11*S.leadE;
+    gl.uniform1f(U.uWash,1-Math.pow(1-wash,1.45));
+    gl.uniform2f(U.uSpin,Math.cos(spin),Math.sin(spin));
+    if(!run || !enabled) S.pulseAt=-10;
+    const age=now-S.pulseAt;
+    const flash=reduce?0:smoothPulse(age)*(.24+.76*wash);
+    const tint=LT[S.pulseLamp].c;
+    for(let i=0;i<3;i++) paper[i]=1-flash*.89*(1-tint[i]);
     const act=run?TRACKS.filter(id=>eng.T[id].active):[];
     for(const L of LT){
       if(run){
@@ -2103,7 +2156,7 @@ void main(){
       // the engine's instrument LFOs swing the light and change its focus
       const lf=run&&eng.lfos.length?eng.lfoWave(eng.lfos[L.i%eng.lfos.length],bp):Math.sin(now*0.11+L.i*2.1);
       const az=L.az+0.3*lf, el=L.el+0.15*lf, r=6.5, px=r*Math.cos(el)*Math.sin(az), py=r*Math.sin(el)-0.1, pz=r*Math.cos(el)*Math.cos(az);
-      const dx=L.tx-px, dy=L.ty-py, dz=0.2-pz, dl=Math.hypot(dx,dy,dz), I=2.6*gate*L.lvl*((1-fl)+fl*(0.12+1.9*L.env)), o=L.i*3;
+      const dx=L.tx-px, dy=L.ty-py, dz=0.2-pz, dl=Math.hypot(dx,dy,dz), I=enabled ? 2.6*(.76+.24*L.lvl)*(1+1.65*wash+(.48+fl)*L.env+flash) : 0, o=L.i*3;
       cP[o]=px; cP[o+1]=py; cP[o+2]=pz; cD[o]=dx/dl; cD[o+1]=dy/dl; cD[o+2]=dz/dl; cC[o]=L.c[0]*I; cC[o+1]=L.c[1]*I; cC[o+2]=L.c[2]*I;
       cF[L.i]=Math.exp(lerp(Math.log(10),Math.log(260),0.5+0.5*lf));
     }
@@ -2135,8 +2188,8 @@ void main(){
     try{ gl=canvas.getContext('webgl2',{antialias:false,alpha:false,depth:false,premultipliedAlpha:false,powerPreference:'high-performance'}); }catch(e){ gl=null; }
     if(!gl) return false;
     try{
-      [prog,U]=program(MESH_VS,MESH_FS,['uModel','uVP','uRot','uCam','pose[0]','uDisp','uFreq','uSharp','uTime','uCp','uCd','uCc','uCf']);
-      [post,PU]=program(POST_VS,POST_FS,['tex','k','disp','asp','time','grain','shift']);
+      [prog,U]=program(MESH_VS,MESH_FS,['uModel','uVP','uRot','uCam','pose[0]','uDisp','uFreq','uSharp','uTime','uWash','uSpin','uCp','uCd','uCc','uCf']);
+      [post,PU]=program(POST_VS,POST_FS,['tex','k','disp','asp','time','grain','shift','paper','fog']);
     }catch(e){ console.error(e); return false; }
     samples=Math.max(1,Math.min(4,gl.getParameter(gl.MAX_SAMPLES)||1));
     emptyVAO=gl.createVertexArray();
@@ -2188,6 +2241,16 @@ void main(){
   };
   VIS.release=function(){ S.down=false; S.lookUntil=performance.now()/1000+1.2; };
   function fire(e,mv){
+    // Sparse full-field pulses on musical changes, with a cooldown.
+    const now=performance.now()/1000;
+    const cue=e.type==='fill'||e.type==='mode'||e.type==='change';
+    const accent=(e.type==='snare'&&e.v>.72)||(e.acid&&e.acid.accent);
+    if(!reduce && colourOn() && ((cue && now-S.pulseAt>2.5) ||
+        (accent && S.dens>.55 && now-S.pulseAt>6))){
+      const bound=LT.find(l=>e.id && l.bind===e.id);
+      S.pulseLamp=bound?bound.i:(S.pulseLamp+1)%3;
+      S.pulseAt=now;
+    }
     if(e.id) for(const L of LT) if(L.bind===e.id) L.env=Math.max(L.env,e.v);
     switch(e.type){
       case 'kick': S.kickT=performance.now()/1000; S.kickE=Math.max(S.kickE,e.v); S.en+=e.v; S.zP+=0.05*e.v; break;
@@ -2195,7 +2258,9 @@ void main(){
       case 'snare': S.snE=Math.max(S.snE,e.v); S.en+=0.8*e.v; S.rollV+=(Math.random()<0.5?-1:1)*0.12*e.v*(0.2+mv); break;
       case 'perc': S.hatE=Math.min(1,S.hatE+0.25*e.v); S.en+=0.4*e.v; break;
       case 'bass': S.bassE=Math.max(S.bassE,e.v); S.en+=0.5*e.v; break;
-      case 'lead': S.leadE=Math.max(S.leadE,e.v); S.en+=0.5*e.v; break;
+      case 'lead':
+        if(e.id==='leadA' && e.acid) S.acid=e;
+        S.leadE=Math.max(S.leadE,e.v); S.en+=0.5*e.v; break;
       case 'change': S.chE=Math.min(1,0.5+0.2*e.v); S.chK=e.v; S.off=(Math.random()*2-1)*0.3; break;
       case 'fill': S.fillE=1; break;
       case 'mode': S.chE=1; S.chK=3; S.off=e.v?-0.3:0; break;
@@ -2210,8 +2275,8 @@ void main(){
   }
   const face=new Float32Array(6), envelope=new Float32Array(4);
   const edges=[32,154,590,2650,11500], attack=[.026,.06,.044,.031], release=[.125,.24,.175,.112];
-  let spectrum, nextBlink=0, blink=-5, slow=0;
-  function expression(now,dt,an){
+  let spectrum, nextBlink=0, blink=-5, slow=0, jaw=0;
+  function expression(now,dt,an,playTime){
     if(an){
       if(!spectrum) spectrum=new Float32Array(an.frequencyBinCount);
       an.getFloatFrequencyData(spectrum);
@@ -2234,8 +2299,19 @@ void main(){
       blink=now; nextBlink=now+2.1+1.65*mid;
     }
     const pulse=Math.exp(-(((now-blink-.09)/.077)**2));
-    face[0]=.74*bass+.31*body+.11*mid;face[1]=.7*body+.23*mid;
-    face[2]=.53*slow+.31*mid;face[3]=(.22*air+.6*slow)*(.85+.35*tilt);
+    // Only scheduled Acid notes open the mouth. Follow their gate, accent and slide.
+    if(!an) S.acid=null;
+    const note=S.acid;
+    let target=0;
+    if(note){
+      const tail=Math.max(0,playTime-note.t-Math.max(.045,note.acid.duration));
+      target=note.v*(note.acid.accent?1.13:.84)*Math.exp(-tail/.064);
+      if(tail>.45) S.acid=null;
+    }
+    jaw+=(target-jaw)*(1-Math.exp(-dt/(target>jaw ? .019 : .054)));
+    if(jaw<.001) jaw=0;
+    face[0]=jaw; face[1]=jaw*(.34+.37*body); face[2]=jaw*(.22+.29*mid);
+    face[3]=(.22*air+.6*slow)*(.85+.35*tilt);
     face[4]=(.22*air+.6*slow)*(.85-.35*tilt);face[5]=pulse+.16*air;
     for(let i=0;i<6;i++) face[i]=Math.min(1,face[i])*(reduce ? .4 : 1);
     return face;
@@ -2246,7 +2322,9 @@ void main(){
     if(!VIS.ok) return;
     const now=nowMs/1000, dt=Math.min(0.05,Math.max(0.001,now-(S.last||now))); S.last=now;
     const mv=eng?eng.ctrl.weird:0.3;
-    if(eng&&actx){ const at=actx.currentTime-(actx.outputLatency||0)-(actx.baseLatency||0), q=eng.events; let n=0; while(n<q.length&&q[n].t<=at){ fire(q[n],mv); n++; } if(n) q.splice(0,n); }
+    if(S.engine!==eng){ S.engine=eng; S.acid=null; jaw=0; }
+    const playTime=actx ? actx.currentTime-(actx.outputLatency||0)-(actx.baseLatency||0) : 0;
+    if(eng&&actx){ const at=playTime, q=eng.events; let n=0; while(n<q.length&&q[n].t<=at){ fire(q[n],mv); n++; } if(n) q.splice(0,n); }
     const dec=(x,tau)=>x*Math.exp(-dt/tau);
     S.kickE=dec(S.kickE,0.11); S.hatE=dec(S.hatE,0.05); S.snE=dec(S.snE,0.12); S.bassE=dec(S.bassE,0.2); S.leadE=dec(S.leadE,0.3); S.chE=dec(S.chE,1.3); S.fillE=dec(S.fillE,0.6);
     const amb=eng&&eng.mode==='ambient';
@@ -2281,16 +2359,16 @@ void main(){
     const M=new Float32Array([R[0][0]*s,R[1][0]*s,R[2][0]*s,0, R[0][1]*s,R[1][1]*s,R[2][1]*s,0, R[0][2]*s,R[1][2]*s,R[2][2]*s,0, 0,0,0,1]);
     const N=new Float32Array([R[0][0],R[1][0],R[2][0], R[0][1],R[1][1],R[2][1], R[0][2],R[1][2],R[2][2]]);
     gl.bindFramebuffer(gl.FRAMEBUFFER,msFB); gl.viewport(0,0,W,H);
-    gl.clearColor(0,0,0,1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.clearColor(0,0,0,0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     if(meshVAO){
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
       gl.useProgram(prog);
       gl.uniformMatrix4fv(U.uModel,false,M); gl.uniformMatrix4fv(U.uVP,false,VP); gl.uniformMatrix3fv(U.uRot,false,N);
       gl.uniform3f(U.uCam,0,cy,d);
-      gl.uniform1fv(U['pose[0]'],expression(now,Math.min(.3,S.faceTime ? now-S.faceTime : dt),running && !muted ? analyser : null));
+      gl.uniform1fv(U['pose[0]'],expression(now,Math.min(.3,S.faceTime ? now-S.faceTime : dt),running && !muted && C.level>0 ? analyser : null,playTime));
       S.faceTime=now;
       const w2=clamp((S.wd-0.5)*2,0,1);
-      lights(now,dt,eng,running,eng?eng.bar+eng.step/16:0);
+      lights(now,dt,eng,running && !muted && C.level>0,eng?eng.bar+eng.step/16:0);
       gl.uniform3fv(U.uCp,cP); gl.uniform3fv(U.uCd,cD); gl.uniform3fv(U.uCc,cC); gl.uniform1fv(U.uCf,cF);
       // weird above 0.5: bumps, then spikes; the stronger, the finer and deeper
       gl.uniform1f(U.uDisp,(reduce?0.4:1)*(0.05*Math.pow(w2,0.7)+0.11*Math.pow(w2,1.5))*(1+0.35*S.kickE*w2)); gl.uniform1f(U.uFreq,lerp(2.2,12.5,w2)); gl.uniform1f(U.uSharp,lerp(1,3,w2)); gl.uniform1f(U.uTime,now);
@@ -2301,6 +2379,8 @@ void main(){
     gl.blitFramebuffer(0,0,W,H,0,0,W,H,gl.COLOR_BUFFER_BIT,gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H);
     gl.useProgram(post); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,rsTex); gl.uniform1i(PU.tex,0);
+    gl.uniform3fv(PU.paper,paper);
+    gl.uniform2f(PU.fog,.5+(-1.74-cy)/(2*hv),.5+(-1.03-cy)/(2*hv));
     gl.uniform1f(PU.k,m*(0.04+0.11*S.kickE+0.28*S.chE+0.06*S.fillE+(amb?0.05*Math.sin(now*0.4):0)));
     gl.uniform1f(PU.disp,m*(0.0012+0.0045*S.hatE+0.016*S.chE+0.006*S.fillE+0.002*S.leadE+0.0015*mv*Math.sin(now*0.7)));
     gl.uniform2f(PU.shift,m*0.0025*S.chE*Math.sin(now*3.1)+m*0.0012*S.snE,0);
