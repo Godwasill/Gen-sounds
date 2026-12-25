@@ -71,6 +71,8 @@ body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;fon
 /* phone: transport on top, parameters at the bottom */
 @media (max-width:1439px),(orientation:portrait){
   :root{--edge:14px}
+  #gl{mask-image:linear-gradient(transparent 0%,#000 16%,#000 74%,transparent 98%)}
+  .ctl{filter:drop-shadow(0 1px 2px #000)}
   .edge-a{top:calc(env(safe-area-inset-top,0px) + 14px);right:calc(env(safe-area-inset-right,0px) + 14px);transform:none;flex-direction:row;align-items:flex-end;flex-wrap:wrap;row-gap:8px}
   .edge-a .cord{width:16px;height:1px;margin:0 0 11px}
   .edge-b{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);left:calc(env(safe-area-inset-left,0px) + 14px);right:auto;width:min(560px,calc(100vw - 28px));
@@ -86,6 +88,7 @@ body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;fon
   #b4{justify-self:start;align-self:start}
   .blk{font-size:8px;line-height:1.35}
 }
+@media (max-width:520px){ #ov{top:calc(env(safe-area-inset-top,0px) + 100px)} }
 @media (prefers-reduced-motion: reduce){ .knob{transition:none} }
 </style>
 </head>
@@ -122,6 +125,7 @@ body{font-family:var(--font);font-size:12px;font-weight:360;font-stretch:92%;fon
 <script src="./assets/head/model-5.js"></script>
 <script src="./assets/head/model-6.js"></script>
 <script src="./assets/head/model-7.js"></script>
+<script src="./assets/head/expressions.js"></script>
 <script>
 const HEAD_META={"nv": 102377, "nt": 204560, "bmin": [-1.420724, -2.341052, -1.034628], "bmax": [1.420724, 1.16, 1.034628]};
 const HEAD_B64=window.__technoHeadParts.join(""); delete window.__technoHeadParts;
@@ -1986,7 +1990,15 @@ const VIS={ok:false,meshInfo:'mesh building'};
   const MESH_VS=`#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in float aCol;
 uniform mat4 uModel; uniform mat4 uVP; uniform mat3 uRot; uniform float uDisp; uniform float uFreq; uniform float uSharp; uniform float uTime;
-out vec3 vW; out vec3 vN; out float vC;
+layout(location=3) in vec3 dp0; layout(location=9) in vec3 dn0;
+layout(location=4) in vec3 dp1; layout(location=10) in vec3 dn1;
+layout(location=5) in vec3 dp2; layout(location=11) in vec3 dn2;
+layout(location=6) in vec3 dp3; layout(location=12) in vec3 dn3;
+layout(location=7) in vec3 dp4; layout(location=13) in vec3 dn4;
+layout(location=8) in vec3 dp5; layout(location=14) in vec3 dn5;
+layout(location=15) in float finish;
+uniform float pose[6];
+out vec3 vW; out vec3 vN; out float vC; out float vFinish;
 float h3(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float vn(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
@@ -1995,8 +2007,12 @@ float vn(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
 float hgt(vec3 q){ float m=vn(q)*0.65+vn(q*2.03+7.1)*0.35; return pow(clamp((m-0.38)/0.5,0.0,1.0),uSharp); }
 void main(){
   vec3 p=aPos, n=aNor;
+  p+=(dp0*pose[0]+dp1*pose[1]+dp2*pose[2]+dp3*pose[3]+dp4*pose[4]+dp5*pose[5])/160000.0;
+  n+=(dn0*pose[0]+dn1*pose[1]+dn2*pose[2]+dn3*pose[3]+dn4*pose[4]+dn5*pose[5])/15500.0;
+  n=normalize(n);
+  vFinish=finish;
   if(uDisp>0.0005){
-    float mask=smoothstep(0.6,0.92,aCol), e=0.008, a=uDisp*mask;            // creases and the neck edge stay smooth
+    float mask=smoothstep(0.6,0.92,aCol)*(1.0-0.9*smoothstep(0.5,0.74,aPos.z)), e=0.008, a=uDisp*mask;            // creases and the neck edge stay smooth
     vec3 q=p*uFreq+vec3(0.0,uTime*0.1,uTime*0.04); float h0=hgt(q), s=e*uFreq;
     vec3 g=(vec3(hgt(q+vec3(s,0,0)),hgt(q+vec3(0,s,0)),hgt(q+vec3(0,0,s)))-h0)*(a/e);
     p+=n*h0*a; n=normalize(n-(g-n*dot(g,n)));                               // the normal leans with the slope and never turns inside out
@@ -2004,24 +2020,41 @@ void main(){
   vec4 w=uModel*vec4(p,1.0); vW=w.xyz; vN=uRot*n; vC=aCol; gl_Position=uVP*w; }`;
   const MESH_FS=`#version 300 es
 precision highp float;
-in vec3 vW; in vec3 vN; in float vC;
-uniform vec3 uCam; uniform vec3 uLp; uniform vec3 uLd; uniform float uI; uniform float uA;
+in vec3 vW; in vec3 vN; in float vC; in float vFinish;
+uniform vec3 uCam;
 uniform vec3 uCp[3]; uniform vec3 uCd[3]; uniform vec3 uCc[3]; uniform float uCf[3];
 out vec4 o;
-float spec(vec3 n,vec3 L,vec3 V,float ndl,float ndv){
-  vec3 Hh=normalize(L+V); float ndh=max(dot(n,Hh),0.0), vdh=max(dot(V,Hh),0.0);
-  float r=0.42, a2=r*r*r*r, dd=ndh*ndh*(a2-1.0)+1.0, D=a2/(3.14159*dd*dd);
-  float kk=(r+1.0)*(r+1.0)/8.0, G=(ndl/(ndl*(1.0-kk)+kk))*(ndv/(ndv*(1.0-kk)+kk));
-  return D*G*(0.045+0.955*pow(1.0-vdh,5.0))/(4.0*ndl*ndv+0.001)*ndl; }
+float lobe(vec3 r,vec3 axis,float k){return pow(max(0.0,dot(r,normalize(axis))),k);}
+float strip(vec3 r,vec3 d,vec3 up){
+  float x=abs(dot(r,normalize(cross(up,d))));
+  return (1.0-smoothstep(.019,.085,x))*smoothstep(.65,.9,dot(r,normalize(d)));
+}
+// Same studio as in Blender, evaluated in view axes.
+vec3 studio(vec3 r){
+  vec3 cold=vec3(.79,.889,1.);
+  vec3 light=vec3(.006,.008,.011);
+  light+=cold*(.38*lobe(r,vec3(.3,1,.4),3.)+5.6*lobe(r,vec3(-1,.02,.32),26.)
+     +1.6*lobe(r,vec3(-.28,-1,.32),14.)+2.4*lobe(r,vec3(0,-.17,-1),6.));
+  light+=vec3(1,.926,.81)*1.55*lobe(r,vec3(.47,.14,1),32.);
+  light+=4.7*lobe(r,vec3(-.42,.91,.49),15.)+7.*lobe(r,vec3(.9,.23,-.48),19.)
+     +2.9*lobe(r,vec3(-.38,-.16,1),230.)+3.2*lobe(r,vec3(1,-.49,.3),65.);
+  light+=2.8*strip(r,vec3(-.68,.1,1),vec3(.13,1,0))
+     +1.65*strip(r,vec3(.6,-.39,.69),vec3(.95,.25,0));
+  return light;
+}
 void main(){
-  vec3 n=normalize(vN), V=normalize(uCam-vW), L=normalize(uLp-vW);
-  float ndv=max(dot(n,V),0.001), ndl=max(dot(n,L),0.0), spot=smoothstep(0.9428,0.9988,dot(-L,uLd));
-  vec3 col=vec3(vC*(0.012*ndl*spot*uI+0.004*uA*(0.55+0.45*n.y))+spec(n,L,V,ndl,ndv)*spot*uI*vC*vC);   // the white key light
-  for(int i=0;i<3;i++){                                                                               // orange, violet, lime
-    vec3 Lc=normalize(uCp[i]-vW); float nl=max(dot(n,Lc),0.0), cone=pow(max(dot(-Lc,uCd[i]),0.0),uCf[i]);
-    col+=uCc[i]*cone*(vC*0.014*nl+spec(n,Lc,V,nl,ndv)*vC*vC);
+  vec3 n=normalize(vN), V=normalize(uCam-vW), R=reflect(-V,n);
+  vec3 col=studio(R);
+  for(int i=0;i<3;i++){
+    vec3 L=normalize(uCp[i]-vW);
+    float cone=pow(max(dot(-L,uCd[i]),0.),uCf[i]);
+    col+=uCc[i]*cone*(.03+1.3*lobe(R,L,46.));
   }
-  o=vec4(pow(max(col,vec3(0.0)),vec3(1.0/2.2)),1.0);
+  vec3 metal=mix(vec3(.79,.83,.89),vec3(.084,.094,.116),smoothstep(.1,.98,vFinish));
+  float fresnel=pow(1.-clamp(dot(n,V),0.,1.),5.);
+  col*=mix(metal,vec3(1.),fresnel)*vC*vC*clamp(1.+vFinish,.015,1.);
+  col=col/(col+.72);
+  o=vec4(pow(col,vec3(.49)),1.);
 }`;
   const POST_VS=`#version 300 es
 out vec2 vUv;
@@ -2102,7 +2135,7 @@ void main(){
     try{ gl=canvas.getContext('webgl2',{antialias:false,alpha:false,depth:false,premultipliedAlpha:false,powerPreference:'high-performance'}); }catch(e){ gl=null; }
     if(!gl) return false;
     try{
-      [prog,U]=program(MESH_VS,MESH_FS,['uModel','uVP','uRot','uCam','uLp','uLd','uI','uA','uDisp','uFreq','uSharp','uTime','uCp','uCd','uCc','uCf']);
+      [prog,U]=program(MESH_VS,MESH_FS,['uModel','uVP','uRot','uCam','pose[0]','uDisp','uFreq','uSharp','uTime','uCp','uCd','uCc','uCf']);
       [post,PU]=program(POST_VS,POST_FS,['tex','k','disp','asp','time','grain','shift']);
     }catch(e){ console.error(e); return false; }
     samples=Math.max(1,Math.min(4,gl.getParameter(gl.MAX_SAMPLES)||1));
@@ -2126,6 +2159,27 @@ void main(){
     const buf=(data,loc,size,type,norm)=>{ const b=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b); gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
       gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,size,type,norm,0,0); };
     buf(m.pos,0,3,gl.FLOAT,false); buf(m.nor,1,3,gl.BYTE,true); buf(m.col,2,1,gl.UNSIGNED_BYTE,true);
+    // Six sparse Blender keys. All morphing is done on the GPU.
+    const finish=new Int8Array(m.nv);
+    const names=['Jaw','Round','Corners','Brow.L','Brow.R','Blink'];
+    for(const [name,encoded] of window.technoShapes){
+      const slot=names.indexOf(name);
+      const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+      const rows=new Int16Array(bytes.buffer);
+      const dp=new Int16Array(m.nv*3),dn=new Int16Array(m.nv*3);
+      for(let j=0;j<rows.length;j+=8){
+        const id=(rows[j]&65535)+65536*rows[j+1];
+        for(let a=0;a<3;a++){dp[3*id+a]=rows[j+2+a]; dn[3*id+a]=rows[j+5+a];}
+        if(name==='Blink' && rows[j+4]===-2240) finish[id]=127;
+      }
+      buf(dp,3+slot,3,gl.SHORT,false); buf(dn,9+slot,3,gl.SHORT,false);
+    }
+    for(let i=0;i<m.nv;i++){
+      const x=m.pos[3*i],y=m.pos[3*i+1],z=m.pos[3*i+2];
+      if(Math.abs(x)<.258 && Math.abs(y+.69)<.129 && z<.82-1.65*x*x) finish[i]=-127;
+    }
+    buf(finish,15,1,gl.BYTE,true);
+    delete window.technoShapes;
     const ib=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,m.idx,gl.STATIC_DRAW);
     gl.bindVertexArray(null); nIdx=m.idx.length;
   };
@@ -2154,8 +2208,41 @@ void main(){
     const m=(P,Q)=>P.map(row=>[0,1,2].map(j=>row[0]*Q[0][j]+row[1]*Q[1][j]+row[2]*Q[2][j]));
     return m(m(A,B),C);
   }
+  const face=new Float32Array(6), envelope=new Float32Array(4);
+  const edges=[32,154,590,2650,11500], attack=[.026,.06,.044,.031], release=[.125,.24,.175,.112];
+  let spectrum, nextBlink=0, blink=-5, slow=0;
+  function expression(now,dt,an){
+    if(an){
+      if(!spectrum) spectrum=new Float32Array(an.frequencyBinCount);
+      an.getFloatFrequencyData(spectrum);
+    }
+    for(let i=0;i<4;i++){
+      let energy=0;
+      if(an){
+        const bin=an.context.sampleRate/an.fftSize;
+        const end=Math.min(Math.ceil(edges[i+1]/bin),spectrum.length);
+        for(let j=Math.ceil(edges[i]/bin);j<end;j++) energy+=10**(spectrum[j]*.1);
+      }
+      const value=clamp(Math.sqrt(energy)*[7,29,175,680][i]-.022,0,1);
+      envelope[i]+=(value-envelope[i])*(1-Math.exp(-dt/(value>envelope[i]?attack[i]:release[i])));
+    }
+    const [bass,body,mid,air]=envelope;
+    slow+=(mid+.35*body-slow)*(1-Math.exp(-dt/.45));
+    const tilt=Math.sin(now*1.17);
+    if(!an){nextBlink=now+1.45;blink=-5;}
+    else if(now>nextBlink && (air>.42 || (now>nextBlink+.8 && bass+mid+air>.08))){
+      blink=now; nextBlink=now+2.1+1.65*mid;
+    }
+    const pulse=Math.exp(-(((now-blink-.09)/.077)**2));
+    face[0]=.74*bass+.31*body+.11*mid;face[1]=.7*body+.23*mid;
+    face[2]=.53*slow+.31*mid;face[3]=(.22*air+.6*slow)*(.85+.35*tilt);
+    face[4]=(.22*air+.6*slow)*(.85-.35*tilt);face[5]=pulse+.16*air;
+    for(let i=0;i<6;i++) face[i]=Math.min(1,face[i])*(reduce ? .4 : 1);
+    return face;
+  }
+  S.pose=face;
   VIS.debugState=S;
-  VIS.frame=function(nowMs,eng,actx){
+  VIS.frame=function(nowMs,eng,actx,analyser,muted){
     if(!VIS.ok) return;
     const now=nowMs/1000, dt=Math.min(0.05,Math.max(0.001,now-(S.last||now))); S.last=now;
     const mv=eng?eng.ctrl.weird:0.3;
@@ -2184,7 +2271,9 @@ void main(){
     const m=reduce?0.35:1;
     // camera: dolly zoom keeps the head size while the lens angle breathes
     const fovDeg=30+m*(24*S.chE*Math.min(1,S.chK/2)+2.2*S.kickE), tf=Math.tan(fovDeg*Math.PI/360);
-    const asp=S.aspect, hv=1.355+(0.6-1.355)*zz, d=Math.max(hv/tf,1.8), cy=-0.12+0.05*zz, near=Math.max(0.05,d-3), far=d+4;
+    // Keep the jaw above the transport and both eyes in frame on portrait screens.
+    const compact=innerWidth<1440 || S.aspect<1;
+    const asp=S.aspect, hv=Math.max((compact?1.93:1.66)-.36*zz,(1.13-.085*zz)/asp), d=Math.max(hv/tf,1.8), cy=-.205+.04*zz, near=Math.max(0.05,d-3), far=d+4;
     const f=1/tf, P=new Float32Array([f/asp,0,0,0, 0,f,0,0, 0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0]);
     const V=new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-cy,-d,1]);
     const VP=mul4(P,V);
@@ -2198,9 +2287,9 @@ void main(){
       gl.useProgram(prog);
       gl.uniformMatrix4fv(U.uModel,false,M); gl.uniformMatrix4fv(U.uVP,false,VP); gl.uniformMatrix3fv(U.uRot,false,N);
       gl.uniform3f(U.uCam,0,cy,d);
-      const lx=0.35,ly=6.6,lz=5.2, tx=0,ty=-0.15,tz=0, ll=Math.hypot(tx-lx,ty-ly,tz-lz);
-      gl.uniform3f(U.uLp,lx,ly,lz); gl.uniform3f(U.uLd,(tx-lx)/ll,(ty-ly)/ll,(tz-lz)/ll); const w2=clamp((S.wd-0.5)*2,0,1);
-      gl.uniform1f(U.uI,0.7); gl.uniform1f(U.uA,0.417);   // the key light is constant; density brings in the coloured lights instead
+      gl.uniform1fv(U['pose[0]'],expression(now,Math.min(.3,S.faceTime ? now-S.faceTime : dt),running && !muted ? analyser : null));
+      S.faceTime=now;
+      const w2=clamp((S.wd-0.5)*2,0,1);
       lights(now,dt,eng,running,eng?eng.bar+eng.step/16:0);
       gl.uniform3fv(U.uCp,cP); gl.uniform3fv(U.uCd,cD); gl.uniform3fv(U.uCc,cC); gl.uniform1fv(U.uCf,cF);
       // weird above 0.5: bumps, then spikes; the stronger, the finer and deeper
@@ -2273,7 +2362,7 @@ void main(){
     if(actx) return;
     const AC=window.AudioContext||window.webkitAudioContext;
     actx=new AC({latencyHint:'playback'});
-    levelG=actx.createGain(); muteG=actx.createGain(); analyser=actx.createAnalyser(); analyser.fftSize=2048; abuf=new Float32Array(analyser.fftSize);
+    levelG=actx.createGain(); muteG=actx.createGain(); analyser=actx.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=.18; abuf=new Float32Array(analyser.fftSize);
     levelG.gain.value=ctrl.level*ctrl.level; muteG.gain.value=muted?0:1;
     levelG.connect(muteG); muteG.connect(analyser); analyser.connect(actx.destination);
     preG=actx.createGain(); preG.connect(levelG); ctrl.taps={}; for(const n of TRACKS.concat(['dly1','dly2','rev'])) ctrl.taps[n]=actx.createGain();
@@ -2392,7 +2481,7 @@ void main(){
     const pk=peakDb();
     blocks[4].textContent=d[4]+'\nout '+(pk==null?'--':pk.toFixed(1)+'db')+'  level '+ctrl.level.toFixed(2)+(muted?'  muted':'')+'\n'+mesh;
   }
-  function loop(t){ VIS.frame(t,eng,actx); overlay(t); recLabel(); requestAnimationFrame(loop); }
+  function loop(t){ VIS.frame(t,eng,actx,analyser,muted); overlay(t); recLabel(); requestAnimationFrame(loop); }
   function onPointer(e){
     if(e.target&&e.target.closest&&e.target.closest('.ctl, #how-it-works')) return;
     const nx=e.clientX/window.innerWidth*2-1, ny=-(e.clientY/window.innerHeight*2-1), touch=e.pointerType!=='mouse';
